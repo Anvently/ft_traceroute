@@ -4,7 +4,7 @@ INCLUDES	=	includes/
 SRCS_FOLDER	=	srcs/
 OBJS_FOLDER	=	.objs/
 
-SRCS_FILES	=	main.c  parse_args.c error.c socket.c ping.c score.c
+SRCS_FILES	=	main.c  parse_args.c error.c socket.c
 
 OBJS		=	$(addprefix $(OBJS_FOLDER),$(SRCS_FILES:.c=.o))
 SRCS		=	$(addprefix $(SRCS_FOLDER),$(SRCS_FILES))
@@ -58,7 +58,11 @@ docker-limit:
 
 
 docker:
-	docker build -t debian_c . && docker run  --cap-add=NET_ADMIN -it debian_c
+	docker build -t debian_c --target build . && docker run  --cap-add=NET_ADMIN -it debian_c
+
+docker-base:
+	docker build -t debian_c --target base . && docker run  --cap-add=NET_ADMIN -it debian_c
+
 
 tcpdump:
 	docker run --rm --net container:$$(docker ps -q) --cap-add NET_RAW nicolaka/netshoot tcpdump -x -i eth0 icmp

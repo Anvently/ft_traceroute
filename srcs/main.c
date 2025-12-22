@@ -1,5 +1,6 @@
 #include <ft_tracetaroute.h>
 #include <libft.h>
+#include <netdb.h>
 #include <netinet/ip.h>
 
 const char *executable_name = "ft_tracetaroute";
@@ -28,33 +29,72 @@ traceroute  tracks the route packets taken from an IP network on their way to\
  If the value is more than 10.0, specify a number in msec, else a number in sec.\n\
   -t, --tos=NUM              set type of service (TOS) to NUM\n\
 \n\
-  -?, --help                 give this help list\n";
+Usage: ./ft_tracetaroute [host] [packet-size] [...options]\n";
 
 static const char no_argument[] = "ft_tracetaroute: missing host operand\n\
 Try 'ft_tracetaroute -?' for more information.";
+static const char extra_arg[] = "ft_tracetaroute: invalid number of arguments\n\
+Try 'ft_tracetaroute -?' for more information.";
+static const char invalid_packet_size[] =
+    "ft_tracetaroute: invalid packet size: %s (min 16).\n\
+Try 'ft_tracetaroute -?' for more information.\n";
+
+enum arg_state { DEFAULT, HOST, DATA_SIZE };
+static int parse_args(char **args, unsigned int nbr_args, const char **hostname,
+                      t_options *opts) {
+    unsigned int state = 0;
+    for (unsigned int i = 0; i < nbr_args; i++) {
+        if (args == NULL)
+            continue;
+        switch (state) {
+        case DEFAULT:
+            state = HOST;
+            *hostname = args[i];
+            break;
+        case HOST:
+            state = DATA_SIZE;
+            if (ft_strtoul_base(args[i], &opts->data_size, NULL,
+                                "0123456789") ||
+                opts->data_size < sizeof(struct timeval)) {
+                ft_dprintf(2, invalid_packet_size, args[i]);
+                return (2);
+            }
+
+            break;
+        default:
+            ft_dprintf(1, "%s\n", extra_arg);
+            return (2);
+        }
+    }
+    if (state == DEFAULT) {
+        ft_dprintf(1, "%s\n", no_argument);
+        return (1);
+    }
+    return (0);
+}
 
 int main(int argc, char **argv) {
-    t_options options = {.size = 56,
-                         .pattern = NULL,
-                         .ttl = 255,
-                         .tos = IPTOS_CLASS_DEFAULT,
-                         .linger_timeout = 1,
-                         .interval = -1.f};
+    t_options options = {
+        .first_ttl = 1,
+        .max_ttl = 30,
+        .sim_queries = 16,
+        .start_seq = 1,
+        .nqueries = 3,
+        .data_size = sizeof(struct timeval),
+    };
     unsigned int nbr_args = 0;
+    const char *hostname;
+    int ret = 0;
     if (ft_options_retrieve(argc - 1, argv + 1, &options, &nbr_args))
         return (2);
     if (options.help) {
         ft_dprintf(1, "%s\n", help);
         return (0);
     }
-    if (nbr_args == 0) {
-        ft_dprintf(1, "%s\n", no_argument);
-        return (1);
+    ret = parse_args(argv + 1, nbr_args, &hostname, &options);
+    if (ret == 0) {
     }
-    for (int i = 1; i < argc; i++) {
-        if (argv[i] && ping(argv[i], &options))
-            return (1);
-    }
-
-    return (0);
+    if (options.src)
+        freeaddrinfo(options.src);
+    return (ret);
 }

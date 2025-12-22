@@ -1,7 +1,7 @@
 #include <elf.h>
 #include <errno.h>
 #include <error.h>
-#include <ft_ping.h>
+#include <ft_tracetaroute.h>
 #include <netdb.h>
 #include <netinet/ip.h>
 #include <sys/socket.h>
@@ -10,9 +10,7 @@
 void error_unknown_host(const char *hostname);
 void error_default(const char *hostname);
 
-int fill_addr_info(const char *hostname, struct addrinfo **rslt,
-                   t_options *opts) {
-    (void)opts;
+int fill_addr_info(const char *hostname, struct addrinfo **rslt) {
     struct addrinfo hints = {
         .ai_family = AF_INET,
         .ai_socktype = SOCK_RAW,
@@ -45,9 +43,9 @@ int register_socket(t_options *opts) {
             0)
             error(1, errno, "setting socket tos");
     }
-    if (opts->ttl > 0) {
-        if (setsockopt(fd, IPPROTO_IP, IP_TTL, &opts->ttl, sizeof(opts->ttl)) !=
-            0)
+    if (opts->first_ttl > 0) {
+        if (setsockopt(fd, IPPROTO_IP, IP_TTL, &opts->first_ttl,
+                       sizeof(opts->first_ttl)) != 0)
             error(1, errno, "setting socket ttl");
     }
     // if (opts->linger_timeout > 0) {

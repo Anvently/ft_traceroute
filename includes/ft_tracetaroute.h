@@ -1,72 +1,68 @@
 #include <libft.h>
+#include <netinet/ip.h>
+#include <netinet/ip_icmp.h>
 #include <stdint.h>
 #include <sys/time.h>
 
-#ifndef FT_PING_H
-#define FT_PING
+#ifndef FT_TRACETAROUTE_H
+#define FT_TRACETAROUTE
 
-#define MIN_FLOOD_TIME 10.f
+#define DEFAULT_TIMEOUT 5
 
 enum OPTIONS {
-    OPT_VERBOSE = 0, //-v Verbose output. Do not suppress DUP replies when
-                     // pinging multicast address
-    OPT_HELP,        // -?
-    OPT_SIZE,        // -s
-    OPT_PATTERN,     // -p
-    OPT_TIMEOUT,     // -w
-    OPT_LINGER,      // -W
-    OPT_IDENTIFIER,  // --id
-    OPT_NUMERIC,
-    OPT_TOS,        // -T
-    OPT_TTL,        // -ttl
-    OPT_DONT_ROUTE, // -r
-    OPT_INTERVAL,   // -i
-    OPT_FLOOD,      // -f
-    OPT_PRELOAD,    // -l
-    OPT_NBR,        //
+    OPT_VERBOSE = 0,   //-v Verbose output. Do not suppress DUP replies when
+                       // pinging multicast address
+    OPT_HELP,          // -?
+    OPT_IDENTIFIER,    // --id (format)
+    OPT_DONT_FRAGMENT, // -F (setsockopt)
+    OPT_TTL,           // -f (setsockopt / alo)
+    OPT_INTERFACE,     // -i (setsockopt)
+    OPT_MAX_HOPS,      // -m (max ttl)
+    OPT_SIM_QUERIES,   // -N (default is 16)
+    OPT_NUMERIC,       // -n (algo)
+    OPT_SEQ,           // -p (algo)
+    OPT_QUERIES,       // -q (algo)
+    OPT_DONT_ROUTE,    // -r (sendto)
+    OPT_SRC,           // -s (bind)
+    OPT_TOS,           // -T (set sockopt)
+    OPT_SEND_WAIT,     // -z
+    OPT_NBR,           //
 };
 
 /// @brief ```t_options``` typedef is already defined as an alias for this
 /// struct in libft
 struct s_options {
     bool help;
-    bool verbose;
-    unsigned int size;
-    unsigned int timeout;
-    unsigned int linger_timeout;
-    const char *pattern;
     unsigned int identifier;
-    uint8_t tos;
-    uint8_t ttl;
+    bool dont_fragment;
+    uint8_t first_ttl;
+    const char *interface;
+    uint8_t max_ttl;
+    unsigned int sim_queries;
     bool numeric;
-    bool ignore_routing;
-    float interval;
-    bool flood;
-    unsigned int preload;
+    uint16_t start_seq;
+    unsigned int nqueries;
+    bool dont_route;
+    struct addrinfo *src;
+    uint8_t tos;
+    float send_wait;
+    size_t data_size;
 };
 
-typedef struct s_ping_rslt {
-    uint16_t seq; // Caller
-    struct timeval send_stamp;
-    struct timeval rcv_stamp;
+typedef struct s_ping_rep {
+    struct iphdr data;
     float rtt;
-    int error;
-    unsigned int error_code;
-    const char *buffer;
-    unsigned int buffer_out_len;
-    unsigned int buffer_in_len;
-} t_ping_result;
+} t_ping_rep;
 
-typedef struct s_ping_score {
-    unsigned int total;
-    unsigned int success;
-    float mean;
-    float M2;
-    float min;
-    float max;
-} t_ping_score;
+typedef struct s_ping_req {
+    uint16_t seq;
+    uint8_t ttl;
+    bool rep;
+    t_ping_rep rep_data;
+} t_ping_req;
 
 #define ICMP_HDR_SIZE 28
 
-int ping(const char *hostname, t_options *opts);
+int ft_traceroute(const char *hostname, t_options *opts);
+
 #endif
