@@ -276,15 +276,11 @@ static bool check_timeout(struct timeval *last, float timeout) {
 /// @param requests
 /// @return ```0``` if a ping was sent or else ```1```
 static int send_loop(struct addrinfo *addr, t_options *opts, int fd,
-                     t_ping_req *requests) {
-    static int current_hop = -1;
-    static int current_probe = -1;
+                     t_ping_req *requests, unsigned int idx) {
+    int current_hop = GET_HOP_FROM_IDX(opts, idx);
+    int current_probe = GET_PROBE_FROM_IDX(opts, idx);
     static struct timeval last_ping;
 
-    if (current_probe < 0)
-        current_probe = 0;
-    if (current_hop < 0)
-        current_hop = opts->first_ttl;
     if (opts->send_wait && timerisset(&last_ping) &&
         check_timeout(&last_ping, opts->send_wait) == false)
         return (1);
@@ -299,9 +295,10 @@ static int send_loop(struct addrinfo *addr, t_options *opts, int fd,
         return (1);
     if (send_ping(addr, opts, seq, fd))
         return (1);
-    printf("hop=%d|probe=%d|idx=%hu|seq=%hu\n", current_hop, current_probe,
-           GET_IDX_FROM_OPTS(opts, current_hop, current_probe), seq);
-    requests[GET_IDX_FROM_OPTS(opts, current_hop, current_probe)] =
+    // printf("hop=%d|probe=%d|idx=%hu|seq=%hu\n", current_hop, current_probe,
+    // idx,
+    //    seq);
+    requests[idx] =
         (t_ping_req){.seq = seq, .rep = false, .ttl = (uint8_t)current_hop};
     if (opts->send_wait)
         gettimeofday(&last_ping, NULL);
@@ -327,15 +324,18 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
     fd_set readfds = {0};
     struct timeval timeout = {.tv_sec = DEFAULT_TIMEOUT_MAX};
     int ret;
-    unsigned int pending_queries = 0;
+    unsigned int pending_queries = 0, sent_idx = 0, print_idx = 0,
+                 max_idx =
+                     ((opts->max_ttl + 1) - opts->first_ttl) * opts->nqueries;
 
-    while (stop == false) {
+    while (stop == false && print_idx < max_idx) {
         FD_ZERO(&readfds);
         FD_SET(fd, &readfds);
         while (pending_queries != opts->sim_queries) {
-            if (send_loop(addr, opts, fd, requests) != 0)
+            if (send_loop(addr, opts, fd, requests, sent_idx) != 0)
                 break;
             pending_queries++;
+            sent_idx++;
         }
         if (pending_queries == opts->sim_queries) {
             timeout.tv_sec = DEFAULT_TIMEOUT_MAX;
@@ -354,10 +354,26 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
             error(-1, errno, "pselect() : %d", errno);
         }
         if (ret == 0) { // Timeout
-            printf("timeout\n");
+            for (unsigned int i = 0; i < sent_idx; i++) {
+                requests[i].rep = true;
+                requests[i].rep_data.rtt = -1.f;
+            }
+            pending_queries = 0;
+            // printf("timeout\n");
         } else if (ret > 0) { // If something to read
             // printf("something to read\n");
-            pending_queries--;
+            // pending_queries--;
+        }
+        while (print_idx < max_idx && requests[print_idx].rep == true) {
+            if (GET_PROBE_FROM_IDX(opts, print_idx) == 0)
+                printf("%hhu ", GET_HOP_FROM_IDX(opts, print_idx));
+            if (requests[print_idx].rep_data.rtt == -1.f) {
+                printf("* ");
+            }
+            fflush(stdout);
+            print_idx++;
+            if (GET_PROBE_FROM_IDX(opts, print_idx) == 0)
+                printf("\n");
         }
     }
 }

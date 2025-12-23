@@ -74,7 +74,7 @@ static int parse_args(char **args, unsigned int nbr_args, const char **hostname,
 }
 
 int main(int argc, char **argv) {
-    t_options options = {.first_ttl = 2,
+    t_options options = {.first_ttl = 1,
                          .max_ttl = 30,
                          .sim_queries = 16,
                          .start_seq = 1,

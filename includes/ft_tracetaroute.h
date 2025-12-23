@@ -16,6 +16,7 @@
 #define GET_IDX_FROM_SEQ(opts, seq) ((unsigned int)((seq) - (opts)->start_seq))
 #define GET_HOP_FROM_IDX(opts, idx)                                            \
     ((uint8_t)((idx) / (opts)->nqueries + (opts)->first_ttl))
+#define GET_PROBE_FROM_IDX(opts, idx) ((uint8_t)((idx) % (opts)->nqueries))
 #define GET_HOP_FROM_SEQ(opts, seq)                                            \
     (GET_HOP_FROM_IDX(opts, GET_IDX_FROM_SEQ(opts, seq)))
 #define GET_SEQ_FROM_IDX(opts, idx, seq) ()
