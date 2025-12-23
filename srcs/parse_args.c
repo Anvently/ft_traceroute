@@ -228,3 +228,11 @@ static int register_nqueries(t_options *opt, char *arg) {
     }
     return (2);
 }
+
+int check_options(t_options *options) {
+    if (options->first_ttl > options->max_ttl) {
+        ft_options_err_incompatible_options("first", "max-hops");
+        return (1);
+    }
+    return (0);
+}

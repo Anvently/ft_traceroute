@@ -44,7 +44,7 @@ static int parse_args(char **args, unsigned int nbr_args, const char **hostname,
                       t_options *opts) {
     unsigned int state = 0;
     for (unsigned int i = 0; i < nbr_args; i++) {
-        if (args == NULL)
+        if (args[i] == NULL)
             continue;
         switch (state) {
         case DEFAULT:
@@ -74,14 +74,14 @@ static int parse_args(char **args, unsigned int nbr_args, const char **hostname,
 }
 
 int main(int argc, char **argv) {
-    t_options options = {
-        .first_ttl = 1,
-        .max_ttl = 30,
-        .sim_queries = 16,
-        .start_seq = 1,
-        .nqueries = 3,
-        .data_size = sizeof(struct timeval),
-    };
+    t_options options = {.first_ttl = 2,
+                         .max_ttl = 30,
+                         .sim_queries = 16,
+                         .start_seq = 1,
+                         .nqueries = 3,
+                         .send_wait = 0.f,
+                         .data_size = sizeof(struct timeval)};
+    printf("%hu\n", GET_IDX_FROM_OPTS(&options, 2, 0));
     unsigned int nbr_args = 0;
     const char *hostname;
     int ret = 0;
@@ -91,8 +91,9 @@ int main(int argc, char **argv) {
         ft_dprintf(1, "%s\n", help);
         return (0);
     }
-    ret = parse_args(argv + 1, nbr_args, &hostname, &options);
+    ret = parse_args(argv + 1, argc - 1, &hostname, &options);
     if (ret == 0) {
+        traceroute(hostname, &options);
     }
     if (options.src)
         freeaddrinfo(options.src);

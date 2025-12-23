@@ -7,7 +7,18 @@
 #ifndef FT_TRACETAROUTE_H
 #define FT_TRACETAROUTE
 
-#define DEFAULT_TIMEOUT 5
+#define DEFAULT_TIMEOUT_MAX 5
+#define DEFAULT_TIMEOUT_FACTOR_HERE 3.F
+#define DEFAULT_TIMEOUT_FCTOR_NEXT 10.F
+
+#define GET_IDX_FROM_OPTS(opts, hop, probe)                                    \
+    (uint16_t)(((hop) - (opts)->first_ttl) * (opts)->nqueries + (probe))
+#define GET_IDX_FROM_SEQ(opts, seq) ((unsigned int)((seq) - (opts)->start_seq))
+#define GET_HOP_FROM_IDX(opts, idx)                                            \
+    ((uint8_t)((idx) / (opts)->nqueries + (opts)->first_ttl))
+#define GET_HOP_FROM_SEQ(opts, seq)                                            \
+    (GET_HOP_FROM_IDX(opts, GET_IDX_FROM_SEQ(opts, seq)))
+#define GET_SEQ_FROM_IDX(opts, idx, seq) ()
 
 enum OPTIONS {
     OPT_VERBOSE = 0,   //-v Verbose output. Do not suppress DUP replies when
@@ -63,6 +74,6 @@ typedef struct s_ping_req {
 
 #define ICMP_HDR_SIZE 28
 
-int ft_traceroute(const char *hostname, t_options *opts);
+int traceroute(const char *hostname, t_options *opts);
 
 #endif

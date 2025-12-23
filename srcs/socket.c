@@ -31,8 +31,7 @@ int fill_addr_info(const char *hostname, struct addrinfo **rslt) {
 }
 
 int register_socket(t_options *opts) {
-    (void)opts;
-    // struct timeval timeout = {0};
+    int arg;
     int fd = -1;
 
     fd = socket(AF_INET, SOCK_RAW, IPPROTO_ICMP);
@@ -43,17 +42,29 @@ int register_socket(t_options *opts) {
             0)
             error(1, errno, "setting socket tos");
     }
-    if (opts->first_ttl > 0) {
-        if (setsockopt(fd, IPPROTO_IP, IP_TTL, &opts->first_ttl,
-                       sizeof(opts->first_ttl)) != 0)
-            error(1, errno, "setting socket ttl");
-    }
-    // if (opts->linger_timeout > 0) {
-    //     timeout.tv_sec = opts->linger_timeout;
-    //     if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout,
-    //                    sizeof(timeout)) != 0)
-    //         error(1, errno, "setting socket timeout");
+    // if (opts->first_ttl > 0) {
+    //     if (setsockopt(fd, IPPROTO_IP, IP_TTL, &opts->first_ttl,
+    //                    sizeof(opts->first_ttl)) != 0)
+    //         error(1, errno, "setting socket ttl");
     // }
+    if (opts->dont_fragment) {
+        arg = IP_PMTUDISC_PROBE;
+        if (setsockopt(fd, SOL_IP, IP_MTU_DISCOVER, &arg, sizeof(arg)) != 0)
+            error(1, errno, "setting dont fragment flag on socket");
+    }
+    if (opts->interface) {
+        if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, opts->interface,
+                       ft_strlen(opts->interface)) != 0)
+            error(1, errno, "setting dont fragment flag on socket");
+    }
 
     return (fd);
+}
+
+void set_ttl(int fd, uint8_t ttl) {
+    int data = ttl;
+    if (ttl == 0)
+        error(-1, errno, "invalid ttl: %hhu", ttl);
+    if (setsockopt(fd, SOL_IP, IP_TTL, &data, sizeof(data)) != 0)
+        error(1, errno, "setting ttl on socket");
 }
