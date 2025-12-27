@@ -4,7 +4,7 @@ INCLUDES	=	includes/
 SRCS_FOLDER	=	srcs/
 OBJS_FOLDER	=	.objs/
 
-SRCS_FILES	=	main.c  parse_args.c error.c socket.c ping.c
+SRCS_FILES	=	main.c  parse_args.c error.c socket.c ping.c score.c debug.c
 
 OBJS		=	$(addprefix $(OBJS_FOLDER),$(SRCS_FILES:.c=.o))
 SRCS		=	$(addprefix $(SRCS_FOLDER),$(SRCS_FILES))
@@ -13,7 +13,7 @@ DEPS		=	$(addprefix $(OBJS_FOLDER), $(SRCS_FILES:.cpp=.d))
 LIBFT		=	libft/libft.a
 
 CC			=	gcc
-CFLAGS		=	-fsanitize=address -Wall -Wextra -Werror -g3 -MMD -I$(INCLUDES)
+CFLAGS		=	-Wall -Wextra -Werror -g3 -MMD -I$(INCLUDES)
 
 .PHONY		=	all clean fclean re bonus
 

@@ -81,7 +81,6 @@ int main(int argc, char **argv) {
                          .nqueries = 3,
                          .send_wait = 0.f,
                          .data_size = sizeof(struct timeval)};
-    printf("%hu\n", GET_IDX_FROM_OPTS(&options, 2, 0));
     unsigned int nbr_args = 0;
     const char *hostname;
     int ret = 0;

@@ -20,6 +20,8 @@
 #define GET_HOP_FROM_SEQ(opts, seq)                                            \
     (GET_HOP_FROM_IDX(opts, GET_IDX_FROM_SEQ(opts, seq)))
 #define GET_SEQ_FROM_IDX(opts, idx, seq) ()
+#define GET_MAX_IDX(opts)                                                      \
+    ((((opts)->max_ttl + 1) - (opts)->first_ttl) * (opts)->nqueries)
 
 enum OPTIONS {
     OPT_VERBOSE = 0,   //-v Verbose output. Do not suppress DUP replies when
@@ -61,17 +63,25 @@ struct s_options {
     size_t data_size;
 };
 
-typedef struct s_ping_rep {
+typedef struct s_probe_rep {
+    uint8_t type;
     struct iphdr data;
     float rtt;
-} t_ping_rep;
+} t_probe_rep;
 
-typedef struct s_ping_req {
+typedef struct s_probe_req {
     uint16_t seq;
     uint8_t ttl;
     bool rep;
-    t_ping_rep rep_data;
-} t_ping_req;
+    t_probe_rep rep_data;
+} t_probe;
+
+typedef struct s_probes_status {
+    t_probe *probes;
+    unsigned int probes_sent;
+    unsigned int probes_received;
+    unsigned int max_idx;
+} t_status;
 
 #define ICMP_HDR_SIZE 28
 

@@ -15,6 +15,7 @@ int register_socket(t_options *opts);
 int fill_addr_info(const char *hostname, struct addrinfo **dst,
                    t_options *opts);
 float compute_rtt(struct timeval start, struct timeval end);
+void print_verbose_packet(const char *buffer, unsigned int size);
 
 #define MAX_UNREACH_CODE 5
 const char *unreach_msg[MAX_UNREACH_CODE + 1] = {
@@ -274,38 +275,145 @@ static bool check_timeout(struct timeval *last, float timeout) {
 /// @param opts
 /// @param fd
 /// @param requests
-/// @return ```0``` if a ping was sent or else ```1```
-static int send_loop(struct addrinfo *addr, t_options *opts, int fd,
-                     t_ping_req *requests, unsigned int idx) {
-    int current_hop = GET_HOP_FROM_IDX(opts, idx);
-    int current_probe = GET_PROBE_FROM_IDX(opts, idx);
+static void send_loop(struct addrinfo *addr, t_options *opts, int fd,
+                      t_status *status) {
     static struct timeval last_ping;
 
-    if (opts->send_wait && timerisset(&last_ping) &&
-        check_timeout(&last_ping, opts->send_wait) == false)
-        return (1);
-    uint16_t seq =
-        GET_IDX_FROM_OPTS(opts, current_hop, current_probe) + opts->start_seq;
-    if ((uint8_t)current_probe == opts->nqueries) {
-        current_hop++;
-        set_ttl(fd, current_hop);
-        current_probe = 0;
+    while (status->probes_sent - status->probes_received < opts->sim_queries &&
+           status->probes_sent < status->max_idx) {
+        int current_hop = GET_HOP_FROM_IDX(opts, status->probes_sent);
+        int current_probe = GET_PROBE_FROM_IDX(opts, status->probes_sent);
+        if (opts->send_wait && timerisset(&last_ping) &&
+            check_timeout(&last_ping, opts->send_wait) == false)
+            break;
+        uint16_t seq = GET_IDX_FROM_OPTS(opts, current_hop, current_probe) +
+                       opts->start_seq;
+        if (send_ping(addr, opts, seq, fd))
+            break;
+        status->probes[status->probes_sent] =
+            (t_probe){.seq = seq, .rep = false, .ttl = (uint8_t)current_hop};
+        if (opts->send_wait)
+            gettimeofday(&last_ping, NULL);
+        status->probes_sent += 1;
+        if (status->probes_sent % opts->nqueries == 0) {
+            set_ttl(fd, current_hop);
+        }
     }
-    if ((uint8_t)current_hop > opts->max_ttl)
-        return (1);
-    if (send_ping(addr, opts, seq, fd))
-        return (1);
-    // printf("hop=%d|probe=%d|idx=%hu|seq=%hu\n", current_hop, current_probe,
-    // idx,
-    //    seq);
-    requests[idx] =
-        (t_ping_req){.seq = seq, .rep = false, .ttl = (uint8_t)current_hop};
-    if (opts->send_wait)
-        gettimeofday(&last_ping, NULL);
-    current_probe++;
-    return (0);
 }
 
+static void handle_reply(const char *buffer, size_t len, t_status *status,
+                         t_options *opts) {
+    struct timeval stamp;
+    uint8_t type;
+    struct iphdr *iphdr = (struct iphdr *)buffer;
+    struct icmphdr *icmphdr = (struct icmphdr *)(buffer + sizeof(struct iphdr));
+    unsigned int probe_idx, max_idx = GET_MAX_IDX(opts);
+
+    gettimeofday(&stamp, NULL);
+    type = icmphdr->type;
+    switch (type) {
+    case ICMP_TIME_EXCEEDED:
+        if (len < 2 * sizeof(struct iphdr) + 2 * sizeof(struct icmphdr) +
+                      sizeof(struct timeval)) {
+            printf("Warning: corrupted packet of %lu bytes with code %hhu\n",
+                   len, type);
+            error(-1, errno, "corrupted packet");
+        }
+        icmphdr = (struct icmphdr *)(buffer + 2 * sizeof(struct iphdr) +
+                                     sizeof(struct icmphdr));
+        probe_idx = GET_IDX_FROM_SEQ(opts, ntohs(icmphdr->un.echo.sequence));
+        if (icmphdr->type != ICMP_ECHO || probe_idx > max_idx) {
+            printf("Warning: corrupted packet of type %hhu and of idx %u\n",
+                   icmphdr->type, probe_idx);
+            error(-1, errno, "corrupted packet");
+        }
+        status->probes[probe_idx].rep = true;
+        status->probes[probe_idx].rep_data = (t_probe_rep){
+            .type = ICMP_TIME_EXCEEDED,
+            .data = *iphdr,
+            .rtt = compute_rtt(*(struct timeval *)(icmphdr + 1), stamp)};
+        break;
+
+    case ICMP_ECHOREPLY:
+        if (len < sizeof(struct iphdr) + sizeof(struct icmphdr) +
+                      sizeof(struct timeval)) {
+            printf("Warning: corrupted packet of %lu bytes with code %hhu\n",
+                   len, type);
+            error(-1, errno, "corrupted packet");
+        }
+        probe_idx = GET_IDX_FROM_SEQ(opts, ntohs(icmphdr->un.echo.sequence));
+        if (probe_idx > max_idx) {
+            printf("Warning: corrupted packet of type %hhu and of idx %u\n",
+                   icmphdr->type, probe_idx);
+            error(-1, errno, "corrupted packet");
+        }
+        status->probes[probe_idx].rep = true;
+        status->probes[probe_idx].rep_data = (t_probe_rep){
+            .type = ICMP_ECHOREPLY,
+            .data = *iphdr,
+            .rtt = compute_rtt(*(struct timeval *)(icmphdr + 1), stamp)};
+        break;
+
+    default:
+        printf("Received unexpected type of %hhu\n", type);
+        print_verbose_packet(buffer, len);
+        break;
+    }
+}
+
+static void rcv_reply(int fd, t_status *status, t_options *opts) {
+    ssize_t ret = 0;
+    char buffer[4096];
+    struct sockaddr src;
+    socklen_t src_len = sizeof(src);
+
+    ret = recvfrom(fd, buffer, 4096, 0, &src, &src_len);
+    if (ret <= 0)
+        error(-1, errno, "reading reply");
+    if ((size_t)ret < sizeof(struct iphdr) + sizeof(struct icmphdr))
+        error(-1, 0, "received packet too small : %ld bytes", ret);
+    handle_reply(buffer, (size_t)ret, status, opts);
+}
+
+/// @brief
+/// @param requests
+/// @param opts
+/// @return ```true``` if every probe from last hop was answered
+static bool print_replies(t_status *status, t_options *opts) {
+    static unsigned int print_idx = 0;
+    static uint64_t current_addr = (uint64_t)UINT32_MAX + 1;
+    struct sockaddr_in sockaddr = {.sin_family = AF_INET};
+
+    while (print_idx < status->max_idx &&
+           status->probes[print_idx].rep == true) {
+        t_probe *probe = &status->probes[print_idx];
+        if (GET_PROBE_FROM_IDX(opts, print_idx) == 0)
+            printf("%hhu ", GET_HOP_FROM_IDX(opts, print_idx));
+        if (probe->rep_data.rtt == -1.f) {
+            printf("* ");
+        } else if (probe->rep_data.data.saddr != current_addr) {
+            current_addr = probe->rep_data.data.saddr;
+            sockaddr.sin_addr = (struct in_addr){.s_addr = current_addr};
+            printf("%s (%s) %.3f ms  ",
+                   get_ip_name((struct sockaddr *)&sockaddr, !opts->numeric),
+                   get_ip_name((struct sockaddr *)&sockaddr, false),
+                   probe->rep_data.rtt);
+        } else {
+            printf("%.3f ms  ", probe->rep_data.rtt);
+        }
+        fflush(stdout);
+        print_idx++;
+        if (GET_PROBE_FROM_IDX(opts, print_idx) == 0) {
+            printf("\n");
+            current_addr = (uint64_t)UINT32_MAX + 1;
+            if (status->probes[print_idx - 1].rep_data.type == ICMP_ECHOREPLY)
+                return (true);
+        }
+        if (print_idx >= status->max_idx)
+            return (true);
+    }
+    return (false);
+}
 /*
 tant que sim-queries != N
     send N sim-queries avec interval senwait
@@ -319,33 +427,30 @@ tant qu'une info disponible est pas print => on la print
 
  */
 
+/*
+
+DEFAULT = ASSET_TIMEOUT FROM_REQUEST
+    - same hop rtt ?
+    - last opt rtt ?
+    - next hop rtt ?
+
+SEND with send_interval
+    compute remaining interval before next send
+    TIMEOUT = min(timeout || remaining_interval)
+
+*/
 void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
-               t_ping_req *requests) {
+               t_status *status) {
     fd_set readfds = {0};
     struct timeval timeout = {.tv_sec = DEFAULT_TIMEOUT_MAX};
     int ret;
-    unsigned int pending_queries = 0, sent_idx = 0, print_idx = 0,
-                 max_idx =
-                     ((opts->max_ttl + 1) - opts->first_ttl) * opts->nqueries;
 
-    while (stop == false && print_idx < max_idx) {
+    while (stop == false) {
         FD_ZERO(&readfds);
         FD_SET(fd, &readfds);
-        while (pending_queries != opts->sim_queries) {
-            if (send_loop(addr, opts, fd, requests, sent_idx) != 0)
-                break;
-            pending_queries++;
-            sent_idx++;
-        }
-        if (pending_queries == opts->sim_queries) {
-            timeout.tv_sec = DEFAULT_TIMEOUT_MAX;
-            timeout.tv_usec = 0;
-        } else {
-            timeout.tv_sec = (long)opts->send_wait;
-            timeout.tv_usec =
-                (long)((opts->send_wait - (float)((long)opts->send_wait)) *
-                       1.0E6F);
-        }
+        send_loop(addr, opts, fd, status);
+        timeout.tv_sec = DEFAULT_TIMEOUT_MAX;
+        timeout.tv_usec = 0;
         ret = select(fd + 1, &readfds, NULL, NULL, &timeout);
         if (ret < 0) {
             if (errno == EINTR) {
@@ -354,54 +459,48 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
             error(-1, errno, "pselect() : %d", errno);
         }
         if (ret == 0) { // Timeout
-            for (unsigned int i = 0; i < sent_idx; i++) {
-                requests[i].rep = true;
-                requests[i].rep_data.rtt = -1.f;
+            for (unsigned int i = 0; i < status->probes_sent; i++) {
+                if (status->probes[i].rep == true)
+                    continue;
+                else
+                    status->probes_received += 1;
+                status->probes[i].rep = true;
+                status->probes[i].rep_data.rtt = -1.f;
+                status->probes[i].rep_data.type = NR_ICMP_TYPES + 1;
             }
-            pending_queries = 0;
-            // printf("timeout\n");
         } else if (ret > 0) { // If something to read
-            // printf("something to read\n");
-            // pending_queries--;
+            rcv_reply(fd, status, opts);
+            status->probes_received += 1;
         }
-        while (print_idx < max_idx && requests[print_idx].rep == true) {
-            if (GET_PROBE_FROM_IDX(opts, print_idx) == 0)
-                printf("%hhu ", GET_HOP_FROM_IDX(opts, print_idx));
-            if (requests[print_idx].rep_data.rtt == -1.f) {
-                printf("* ");
-            }
-            fflush(stdout);
-            print_idx++;
-            if (GET_PROBE_FROM_IDX(opts, print_idx) == 0)
-                printf("\n");
+        if (print_replies(status, opts) == true) {
+            break;
         }
     }
 }
 
 int traceroute(const char *hostname, t_options *opts) {
     struct addrinfo *addr = NULL;
-    t_ping_req *requests =
-        calloc(((opts->max_ttl + 1) - opts->first_ttl) * opts->nqueries,
-               sizeof(t_ping_req));
+    t_status status = {.probes = calloc(GET_MAX_IDX(opts), sizeof(t_probe)),
+                       .max_idx = GET_MAX_IDX(opts)};
     int fd = -1;
 
-    if (requests == NULL)
+    if (status.probes == NULL)
         error(-1, errno, "allocating data");
     sigaction(SIGINT, &(struct sigaction){.sa_handler = sigint_handler}, NULL);
     if ((fd = register_socket(opts)) < 0) {
-        free(requests);
+        free(status.probes);
         return (1);
     }
     if (fill_addr_info(hostname, &addr, opts) || addr->ai_addr == NULL) {
-        free(requests);
+        free(status.probes);
         return (1);
     }
     printf("traceroute to %s (%s), %hhu hops max, %lu bytes packets",
            addr->ai_canonname, get_ip_name(addr->ai_addr, true), opts->max_ttl,
            opts->data_size);
     printf("\n");
-    ping_loop(addr, opts, fd, requests);
+    ping_loop(addr, opts, fd, &status);
     freeaddrinfo(addr);
-    free(requests);
+    free(status.probes);
     return (0);
 }

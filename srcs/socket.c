@@ -30,6 +30,14 @@ int fill_addr_info(const char *hostname, struct addrinfo **rslt) {
     return (0);
 }
 
+void set_ttl(int fd, uint8_t ttl) {
+    int data = ttl;
+    if (ttl == 0)
+        error(-1, errno, "invalid ttl: %hhu", ttl);
+    if (setsockopt(fd, SOL_IP, IP_TTL, &data, sizeof(data)) != 0)
+        error(1, errno, "setting ttl on socket");
+}
+
 int register_socket(t_options *opts) {
     int arg;
     int fd = -1;
@@ -47,6 +55,7 @@ int register_socket(t_options *opts) {
     //                    sizeof(opts->first_ttl)) != 0)
     //         error(1, errno, "setting socket ttl");
     // }
+    set_ttl(fd, opts->first_ttl);
     if (opts->dont_fragment) {
         arg = IP_PMTUDISC_PROBE;
         if (setsockopt(fd, SOL_IP, IP_MTU_DISCOVER, &arg, sizeof(arg)) != 0)
@@ -59,12 +68,4 @@ int register_socket(t_options *opts) {
     }
 
     return (fd);
-}
-
-void set_ttl(int fd, uint8_t ttl) {
-    int data = ttl;
-    if (ttl == 0)
-        error(-1, errno, "invalid ttl: %hhu", ttl);
-    if (setsockopt(fd, SOL_IP, IP_TTL, &data, sizeof(data)) != 0)
-        error(1, errno, "setting ttl on socket");
 }
