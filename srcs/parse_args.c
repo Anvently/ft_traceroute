@@ -28,7 +28,7 @@ t_opt_flag options_list[OPT_NBR] = {
                                     .handler = &register_identifier,
                                     .short_id = 0,
                                     .long_id = "id"},
-    [OPT_DONT_FRAGMENT] = (t_opt_flag){.arg = ARG_REQUIRED,
+    [OPT_DONT_FRAGMENT] = (t_opt_flag){.arg = ARG_NONE,
                                        .handler = &register_dont_fragment,
                                        .short_id = 'F',
                                        .long_id = "dont-fragment"},

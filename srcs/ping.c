@@ -202,6 +202,9 @@ static void handle_reply(const char *buffer, size_t len, t_status *status,
         status->probes_received += 1;
         break;
 
+    case ICMP_ECHO:
+        break;
+
     default:
         printf("Received unexpected type of %hhu\n", type);
         print_verbose_packet(buffer, len);
@@ -236,13 +239,13 @@ static bool print_replies(t_status *status, t_options *opts) {
            status->probes[print_idx].rep == true) {
         t_probe *probe = &status->probes[print_idx];
         if (GET_PROBE_FROM_IDX(opts, print_idx) == 0)
-            printf("%hhu ", GET_HOP_FROM_IDX(opts, print_idx));
+            printf(" %hhu  ", GET_HOP_FROM_IDX(opts, print_idx));
         if (probe->rep_data.rtt == -1.f) {
             printf("* ");
         } else if (probe->rep_data.data.saddr != current_addr) {
             current_addr = probe->rep_data.data.saddr;
             sockaddr.sin_addr = (struct in_addr){.s_addr = current_addr};
-            printf("%s (%s) %.3f ms  ",
+            printf("%s (%s)  %.3f ms  ",
                    get_ip_name((struct sockaddr *)&sockaddr, !opts->numeric),
                    get_ip_name((struct sockaddr *)&sockaddr, false),
                    probe->rep_data.rtt);
@@ -375,7 +378,7 @@ int traceroute(const char *hostname, t_options *opts) {
     }
     printf("traceroute to %s (%s), %hhu hops max, %lu bytes packets",
            addr->ai_canonname, get_ip_name(addr->ai_addr, true), opts->max_ttl,
-           opts->data_size);
+           (opts->data_size + sizeof(struct icmphdr) + sizeof(struct iphdr)));
     printf("\n");
     ping_loop(addr, opts, fd, &status);
     freeaddrinfo(addr);

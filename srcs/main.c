@@ -25,8 +25,7 @@ traceroute  tracks the route packets taken from an IP network on their way to\
   -q, --queries=nqueries     sets the number of probe packet per hop (default is 3)\n\
   -r, --ignore-routing       send directly to a host on an attached network\n\
   -s, --source=source_addr   sets an alternative source address (default is interface used)\n\
-  -z, --sendwait=senwait     minimal time interval between probes (default is 0.0).\
- If the value is more than 10.0, specify a number in msec, else a number in sec.\n\
+  -z, --sendwait=senwait     minimal time interval (in sec) between probes (default is 0.0).\n\
   -t, --tos=NUM              set type of service (TOS) to NUM\n\
 \n\
 Usage: ./ft_tracetaroute [host] [packet-size] [...options]\n";
@@ -36,7 +35,7 @@ Try 'ft_tracetaroute -?' for more information.";
 static const char extra_arg[] = "ft_tracetaroute: invalid number of arguments\n\
 Try 'ft_tracetaroute -?' for more information.";
 static const char invalid_packet_size[] =
-    "ft_tracetaroute: invalid packet size: %s (min 16).\n\
+    "ft_tracetaroute: invalid packet size: %s (min 44).\n\
 Try 'ft_tracetaroute -?' for more information.\n";
 
 enum arg_state { DEFAULT, HOST, DATA_SIZE };
@@ -55,11 +54,13 @@ static int parse_args(char **args, unsigned int nbr_args, const char **hostname,
             state = DATA_SIZE;
             if (ft_strtoul_base(args[i], &opts->data_size, NULL,
                                 "0123456789") ||
-                opts->data_size < sizeof(struct timeval)) {
+                opts->data_size <
+                    (sizeof(struct timeval) + sizeof(struct iphdr) +
+                     sizeof(struct icmphdr))) {
                 ft_dprintf(2, invalid_packet_size, args[i]);
                 return (2);
             }
-
+            opts->data_size -= (sizeof(struct iphdr) + sizeof(struct icmphdr));
             break;
         default:
             ft_dprintf(1, "%s\n", extra_arg);
@@ -80,7 +81,7 @@ int main(int argc, char **argv) {
                          .start_seq = 1,
                          .nqueries = 3,
                          .send_wait = 0.f,
-                         .data_size = sizeof(struct timeval)};
+                         .data_size = 32};
     unsigned int nbr_args = 0;
     const char *hostname;
     int ret = 0;
@@ -88,6 +89,8 @@ int main(int argc, char **argv) {
         return (2);
     if (options.help) {
         ft_dprintf(1, "%s\n", help);
+        if (options.src)
+            freeaddrinfo(options.src);
         return (0);
     }
     ret = parse_args(argv + 1, argc - 1, &hostname, &options);

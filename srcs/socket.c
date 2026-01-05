@@ -1,3 +1,4 @@
+#include <arpa/inet.h>
 #include <elf.h>
 #include <errno.h>
 #include <error.h>
@@ -64,7 +65,13 @@ int register_socket(t_options *opts) {
     if (opts->interface) {
         if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, opts->interface,
                        ft_strlen(opts->interface)) != 0)
-            error(1, errno, "setting dont fragment flag on socket");
+            error(1, errno, "binding to interface %s", opts->interface);
+    }
+    if (opts->src) {
+        if (bind(fd, opts->src->ai_addr, opts->src->ai_addrlen))
+            error(1, errno, "binding socket to address %s:",
+                  inet_ntoa(
+                      ((struct sockaddr_in *)opts->src->ai_addr)->sin_addr));
     }
 
     return (fd);
