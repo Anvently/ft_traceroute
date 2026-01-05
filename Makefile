@@ -13,7 +13,7 @@ DEPS		=	$(addprefix $(OBJS_FOLDER), $(SRCS_FILES:.cpp=.d))
 LIBFT		=	libft/libft.a
 
 CC			=	gcc
-CFLAGS		=	-Wall -Wextra -Werror -g3 -MMD -I$(INCLUDES)
+CFLAGS		=	-Wall -Wextra -Werror -fsanitize=address -g3 -MMD -I$(INCLUDES)
 
 .PHONY		=	all clean fclean re bonus
 

@@ -23,6 +23,8 @@
 #define GET_MAX_IDX(opts)                                                      \
     ((((opts)->max_ttl + 1) - (opts)->first_ttl) * (opts)->nqueries)
 
+#define USEC_FROM_FLOAT(f) (((f) - (float)((long)(f))) * 1.E6F)
+
 enum OPTIONS {
     OPT_VERBOSE = 0,   //-v Verbose output. Do not suppress DUP replies when
                        // pinging multicast address
@@ -78,8 +80,9 @@ typedef struct s_probe_req {
 
 typedef struct s_probes_status {
     t_probe *probes;
-    unsigned int probes_sent;
-    unsigned int probes_received;
+    unsigned int probes_sent;     // nbr of probes sent
+    unsigned int probes_received; // nbr of probes received
+    unsigned int current_hop;     // current hop
     unsigned int max_idx;
 } t_status;
 
