@@ -38,7 +38,7 @@ static uint16_t calc_checksum(const char *buffer, unsigned int len) {
 static void format_ping(char *packet, unsigned int len, uint16_t sequence,
                         t_options *opts) {
     struct icmphdr *hdr = (struct icmphdr *)packet;
-    unsigned int base_size = sizeof(struct icmphdr) + sizeof(struct timeval);
+    unsigned int base_size = sizeof(struct icmphdr);
     unsigned char c = '0';
 
     hdr->type = ICMP_ECHO;
@@ -80,7 +80,6 @@ static int send_ping(struct addrinfo *addr, t_options *opts, uint16_t seq,
 
     if (buffer == NULL)
         error(-1, errno, "allocating out buffer of size %lu", size);
-    gettimeofday((struct timeval *)(buffer + sizeof(struct icmphdr)), NULL);
     format_ping(buffer, size, seq, opts);
     ret = sendto(fd, buffer, size, opts->dont_route ? MSG_DONTROUTE : 0,
                  addr->ai_addr, addr->ai_addrlen);
@@ -127,10 +126,12 @@ static void send_loop(struct addrinfo *addr, t_options *opts, int fd,
                        opts->start_seq;
         if (send_ping(addr, opts, seq, fd))
             break;
+        gettimeofday(&last_ping, NULL);
         status->probes[status->probes_sent] =
-            (t_probe){.seq = seq, .rep = false, .ttl = (uint8_t)current_hop};
-        if (opts->send_wait)
-            gettimeofday(&last_ping, NULL);
+            (t_probe){.seq = seq,
+                      .rep = false,
+                      .ttl = (uint8_t)current_hop,
+                      .send_stamp = last_ping};
         status->probes_sent += 1;
         current_hop = GET_HOP_FROM_IDX(opts, status->probes_sent);
         if (status->probes_sent % opts->nqueries == 0) {
@@ -174,15 +175,15 @@ static void handle_reply(const char *buffer, size_t len, t_status *status,
         status->probes[probe_idx].rep_data = (t_probe_rep){
             .type = type,
             .data = *iphdr,
-            .rtt = type == ICMP_TIME_EXCEEDED
-                       ? compute_rtt(*(struct timeval *)(icmphdr + 1), stamp)
-                       : -1.f};
+            .rtt =
+                type == ICMP_TIME_EXCEEDED
+                    ? compute_rtt(status->probes[probe_idx].send_stamp, stamp)
+                    : -1.f};
         status->probes_received += 1;
         break;
 
     case ICMP_ECHOREPLY:
-        if (len < sizeof(struct iphdr) + sizeof(struct icmphdr) +
-                      sizeof(struct timeval)) {
+        if (len < sizeof(struct iphdr) + sizeof(struct icmphdr)) {
             printf("Warning: corrupted packet of %lu bytes with code %hhu\n",
                    len, type);
             error(-1, errno, "corrupted packet");
@@ -200,7 +201,7 @@ static void handle_reply(const char *buffer, size_t len, t_status *status,
         status->probes[probe_idx].rep_data = (t_probe_rep){
             .type = ICMP_ECHOREPLY,
             .data = *iphdr,
-            .rtt = compute_rtt(*(struct timeval *)(icmphdr + 1), stamp)};
+            .rtt = compute_rtt(status->probes[probe_idx].send_stamp, stamp)};
         status->probes_received += 1;
         break;
 
@@ -244,7 +245,7 @@ static bool print_replies(t_status *status, t_options *opts) {
             printf(" %hhu  ", GET_HOP_FROM_IDX(opts, print_idx));
         if (probe->rep_data.rtt == -1.f) {
             printf("* ");
-        } else if (probe->rep_data.data.saddr != current_addr) {
+        } else if ((uint64_t)probe->rep_data.data.saddr != current_addr) {
             current_addr = probe->rep_data.data.saddr;
             sockaddr.sin_addr = (struct in_addr){.s_addr = current_addr};
             printf("%s (%s)  %.3f ms  ",
@@ -329,12 +330,12 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
     struct timeval timeout = {.tv_sec = DEFAULT_TIMEOUT_MAX};
     int ret;
 
+    send_loop(addr, opts, fd, status);
     while (stop == false) {
         if (status->probes_received > status->probes_sent)
             error(-1, errno, "fatal");
         FD_ZERO(&readfds);
         FD_SET(fd, &readfds);
-        send_loop(addr, opts, fd, status);
         compute_timeout(&timeout, status, opts);
         ret = select(fd + 1, &readfds, NULL, NULL, &timeout);
         if (ret < 0) {
@@ -352,6 +353,8 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
                 status->probes[i].rep_data.type = NR_ICMP_TYPES + 1;
                 status->probes_received += 1;
             }
+            send_loop(addr, opts, fd, status);
+
         } else if (ret > 0) { // If something to read
             rcv_reply(fd, status, opts);
         }

@@ -74,6 +74,7 @@ typedef struct s_probe_rep {
 typedef struct s_probe_req {
     uint16_t seq;
     uint8_t ttl;
+    struct timeval send_stamp;
     bool rep;
     t_probe_rep rep_data;
 } t_probe;

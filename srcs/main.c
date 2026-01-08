@@ -35,7 +35,7 @@ Try 'ft_tracetaroute -?' for more information.";
 static const char extra_arg[] = "ft_tracetaroute: invalid number of arguments\n\
 Try 'ft_tracetaroute -?' for more information.";
 static const char invalid_packet_size[] =
-    "ft_tracetaroute: invalid packet size: %s (min 44).\n\
+    "ft_tracetaroute: invalid packet size: %s (min 28).\n\
 Try 'ft_tracetaroute -?' for more information.\n";
 
 enum arg_state { DEFAULT, HOST, DATA_SIZE };
@@ -55,8 +55,7 @@ static int parse_args(char **args, unsigned int nbr_args, const char **hostname,
             if (ft_strtoul_base(args[i], &opts->data_size, NULL,
                                 "0123456789") ||
                 opts->data_size <
-                    (sizeof(struct timeval) + sizeof(struct iphdr) +
-                     sizeof(struct icmphdr))) {
+                    (sizeof(struct iphdr) + sizeof(struct icmphdr))) {
                 ft_dprintf(2, invalid_packet_size, args[i]);
                 return (2);
             }
