@@ -156,8 +156,10 @@ static void handle_reply(const char *buffer, size_t len, t_status *status,
     case ICMP_SOURCE_QUENCH:
     case ICMP_REDIRECT:
 
-        if (len < 2 * sizeof(struct iphdr) + 2 * sizeof(struct icmphdr) +
-                      sizeof(struct timeval)) {
+        if (len <
+            2 * sizeof(struct iphdr) +
+                2 * sizeof(struct icmphdr)) { // Warning, router may discard
+                                              // content of original ICMP packet
             printf("Warning: corrupted packet of %lu bytes with code %hhu\n",
                    len, type);
             error(-1, errno, "corrupted packet");
