@@ -35,8 +35,6 @@ $(INCLUDES)libft.h: libft/libft.h
 	@echo "------ UPDATING LIBFT HEADER -------\n"
 	cp libft/libft.h includes/libft.h
 
-libft/libft.h:
-	$(MAKE) update-submodules
 
 $(LIBFT): $(INCLUDES)libft.h
 	@echo "\n-------COMPILING LIBFT--------------\n"
@@ -44,9 +42,6 @@ $(LIBFT): $(INCLUDES)libft.h
 	make clean -C libft/
 	@echo "\n\n"
 
-update-submodules:
-	git submodule update --init --recursive
-# 	git submodule foreach git pull origin master
 
 docker-limit:
 	docker build -t debian_c .
