@@ -1,10 +1,10 @@
-NAME		=	ft_tracetaroute
+NAME		=	ft_traceroute
 
 INCLUDES	=	includes/
 SRCS_FOLDER	=	srcs/
 OBJS_FOLDER	=	.objs/
 
-SRCS_FILES	=	main.c  parse_args.c error.c socket.c ping.c score.c debug.c
+SRCS_FILES	=	main.c  parse_args.c error.c socket.c ping.c score.c debug.c icmp.c tcp.c
 
 OBJS		=	$(addprefix $(OBJS_FOLDER),$(SRCS_FILES:.c=.o))
 SRCS		=	$(addprefix $(SRCS_FOLDER),$(SRCS_FILES))
@@ -14,6 +14,8 @@ LIBFT		=	libft/libft.a
 
 CC			=	gcc
 CFLAGS		=	-Wall -Wextra -Werror -fsanitize=address -g3 -MMD -I$(INCLUDES)
+
+CFLAGS += -Wno-unused
 
 .PHONY		=	all clean fclean re bonus
 

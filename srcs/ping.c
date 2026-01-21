@@ -11,49 +11,22 @@
 #include <sys/time.h>
 #include <time.h>
 
-int register_socket(t_options *opts);
+int register_tcp_socket(t_options *opts, struct addrinfo *dest,
+                        struct sockaddr *saddr);
+int register_icmp_socket(t_options *opts, struct addrinfo *dest,
+                         struct sockaddr *saddr);
 float compute_rtt(struct timeval start, struct timeval end);
-void print_verbose_packet(const char *buffer, unsigned int size);
 int fill_addr_info(const char *hostname, struct addrinfo **rslt);
+int send_ping_icmp(t_status *status, struct addrinfo *addr, t_options *opts,
+                   uint16_t seq);
+int send_ping_tcp(t_status *status, struct addrinfo *addr, t_options *opts,
+                  uint16_t src_port);
+void handle_reply_icmp(const char *buffer, size_t len, t_status *status,
+                       t_options *opts);
+void handle_reply_tcp(const char *buffer, size_t len, t_status *status,
+                      t_options *opts);
 
 static bool stop = false;
-
-static uint16_t calc_checksum(const char *buffer, unsigned int len) {
-    uint32_t sum = 0x00;
-
-    for (unsigned int i = 0; i < len - 1; i += 2) {
-        uint16_t word = ((uint16_t)buffer[i] << 8) | (uint8_t)buffer[i + 1];
-        sum += word;
-    }
-    if (len % 2 == 1) {
-        uint16_t word = (uint16_t)buffer[len - 1] << 8;
-        sum += word;
-    }
-    while (sum >> 16) {
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    }
-    return (uint16_t)(~sum & 0xFFFF);
-}
-
-static void format_ping(char *packet, unsigned int len, uint16_t sequence,
-                        t_options *opts) {
-    struct icmphdr *hdr = (struct icmphdr *)packet;
-    unsigned int base_size = sizeof(struct icmphdr);
-    unsigned char c = '0';
-
-    hdr->type = ICMP_ECHO;
-    hdr->code = 0;
-    hdr->checksum = 0;
-    hdr->un.echo.id = htons(opts->identifier);
-    hdr->un.echo.sequence = htons(sequence);
-
-    for (unsigned int i = base_size; i < len; i++) {
-        packet[i] = c++;
-    }
-    uint16_t checksum = calc_checksum((const char *)packet, len);
-    hdr->checksum = htons(checksum);
-    ;
-}
 
 static char *get_ip_name(struct sockaddr *addr, bool resolve) {
     static char hostname[128] = {0};
@@ -72,26 +45,6 @@ static void sigint_handler(int signal) {
 
 void set_ttl(int fd, uint8_t ttl);
 
-static int send_ping(struct addrinfo *addr, t_options *opts, uint16_t seq,
-                     int fd) {
-    size_t size = sizeof(struct icmphdr) + opts->data_size;
-    char *buffer = malloc(size);
-    ssize_t ret = 0;
-
-    if (buffer == NULL)
-        error(-1, errno, "allocating out buffer of size %lu", size);
-    format_ping(buffer, size, seq, opts);
-    ret = sendto(fd, buffer, size, opts->dont_route ? MSG_DONTROUTE : 0,
-                 addr->ai_addr, addr->ai_addrlen);
-    free(buffer);
-    if (ret < 0) {
-        if (errno == ENOBUFS)
-            return (-1);
-        error(1, errno, "sending packet: %d", errno);
-    }
-    return (0);
-}
-
 /// @brief
 /// @param last
 /// @param timeout
@@ -109,110 +62,66 @@ static bool check_timeout(struct timeval *last, float timeout) {
 /// @brief
 /// @param addr
 /// @param opts
+/// @param status
+/// @param fd
+/// @return ```0``` if a ping was succesfully sent
+static int send_ping(struct addrinfo *addr, t_options *opts, t_status *status) {
+    static struct timeval last_ping;
+    int ret;
+    uint8_t current_hop = GET_HOP_FROM_IDX(opts, status->probes_sent);
+    uint8_t current_probe = GET_PROBE_FROM_IDX(opts, status->probes_sent);
+    uint16_t seq =
+        GET_IDX_FROM_OPTS(opts, current_hop, current_probe) + opts->start_seq;
+
+    if (opts->send_wait && timerisset(&last_ping) &&
+        check_timeout(&last_ping, opts->send_wait) == false)
+        return (1);
+    if (opts->method == METHOD_ICMP)
+        ret = send_ping_icmp(status, addr, opts, seq);
+    else
+        ret = send_ping_tcp(status, addr, opts, seq);
+    if (ret)
+        return (ret);
+    gettimeofday(&last_ping, NULL);
+    status->probes[status->probes_sent] = (t_probe){.seq = seq,
+                                                    .rep = false,
+                                                    .ttl = (uint8_t)current_hop,
+                                                    .send_stamp = last_ping};
+    status->probes_sent += 1;
+    return (0);
+}
+
+/// @brief
+/// @param addr
+/// @param opts
 /// @param fd
 /// @param requests
-static void send_loop(struct addrinfo *addr, t_options *opts, int fd,
+static void send_loop(struct addrinfo *addr, t_options *opts,
                       t_status *status) {
-    static struct timeval last_ping;
 
     while (status->probes_sent - status->probes_received < opts->sim_queries &&
            status->probes_sent < status->max_idx) {
-        int current_hop = GET_HOP_FROM_IDX(opts, status->probes_sent);
-        int current_probe = GET_PROBE_FROM_IDX(opts, status->probes_sent);
-        if (opts->send_wait && timerisset(&last_ping) &&
-            check_timeout(&last_ping, opts->send_wait) == false)
+        if (send_ping(addr, opts, status))
             break;
-        uint16_t seq = GET_IDX_FROM_OPTS(opts, current_hop, current_probe) +
-                       opts->start_seq;
-        if (send_ping(addr, opts, seq, fd))
-            break;
-        gettimeofday(&last_ping, NULL);
-        status->probes[status->probes_sent] =
-            (t_probe){.seq = seq,
-                      .rep = false,
-                      .ttl = (uint8_t)current_hop,
-                      .send_stamp = last_ping};
-        status->probes_sent += 1;
-        current_hop = GET_HOP_FROM_IDX(opts, status->probes_sent);
+
         if (status->probes_sent % opts->nqueries == 0) {
-            set_ttl(fd, current_hop);
+            set_ttl(opts->method == METHOD_ICMP ? status->icmp_fd
+                                                : status->tcp_fd,
+                    GET_HOP_FROM_IDX(opts, status->probes_sent));
         }
     }
 }
 
 static void handle_reply(const char *buffer, size_t len, t_status *status,
                          t_options *opts) {
-    struct timeval stamp;
-    uint8_t type;
-    struct iphdr *iphdr = (struct iphdr *)buffer;
-    struct icmphdr *icmphdr = (struct icmphdr *)(buffer + sizeof(struct iphdr));
-    unsigned int probe_idx, max_idx = GET_MAX_IDX(opts);
-
-    gettimeofday(&stamp, NULL);
-    type = icmphdr->type;
-    switch (type) {
-    case ICMP_TIME_EXCEEDED:
-    case ICMP_DEST_UNREACH:
-    case ICMP_PARAMETERPROB:
-    case ICMP_SOURCE_QUENCH:
-    case ICMP_REDIRECT:
-
-        if (len <
-            2 * sizeof(struct iphdr) +
-                2 * sizeof(struct icmphdr)) { // Warning, router may discard
-                                              // content of original ICMP packet
-            printf("Warning: corrupted packet of %lu bytes with code %hhu\n",
-                   len, type);
-            error(-1, errno, "corrupted packet");
-        }
-        icmphdr = (struct icmphdr *)(buffer + 2 * sizeof(struct iphdr) +
-                                     sizeof(struct icmphdr));
-        probe_idx = GET_IDX_FROM_SEQ(opts, ntohs(icmphdr->un.echo.sequence));
-        if (icmphdr->type != ICMP_ECHO || probe_idx > max_idx ||
-            status->probes[probe_idx].rep == true)
-            break;
-        status->probes[probe_idx].rep = true;
-        status->probes[probe_idx].rep_data = (t_probe_rep){
-            .type = type,
-            .data = *iphdr,
-            .rtt =
-                type == ICMP_TIME_EXCEEDED
-                    ? compute_rtt(status->probes[probe_idx].send_stamp, stamp)
-                    : -1.f};
-        status->probes_received += 1;
-        break;
-
-    case ICMP_ECHOREPLY:
-        if (len < sizeof(struct iphdr) + sizeof(struct icmphdr)) {
-            printf("Warning: corrupted packet of %lu bytes with code %hhu\n",
-                   len, type);
-            error(-1, errno, "corrupted packet");
-        }
-        probe_idx = GET_IDX_FROM_SEQ(opts, ntohs(icmphdr->un.echo.sequence));
-        if (probe_idx > max_idx) {
-            printf("Warning: corrupted packet of type %hhu and of idx %u\n",
-                   icmphdr->type, probe_idx);
-            print_verbose_packet(buffer, len);
-            error(-1, errno, "corrupted packet");
-        }
-        if (status->probes[probe_idx].rep == true)
-            break;
-        status->probes[probe_idx].rep = true;
-        status->probes[probe_idx].rep_data = (t_probe_rep){
-            .type = ICMP_ECHOREPLY,
-            .data = *iphdr,
-            .rtt = compute_rtt(status->probes[probe_idx].send_stamp, stamp)};
-        status->probes_received += 1;
-        break;
-
-    case ICMP_ECHO:
-        break;
-
-    default:
-        printf("Received unexpected type of %hhu\n", type);
-        print_verbose_packet(buffer, len);
-        break;
+    if (len < sizeof(struct iphdr)) {
+        printf("Warning: corrupted packet of %lu bytes\n", len);
+        error(-1, errno, "corrupted packet");
     }
+    if (opts->method == METHOD_ICMP)
+        handle_reply_icmp(buffer, len, status, opts);
+    else
+        handle_reply_tcp(buffer, len, status, opts);
 }
 
 static void rcv_reply(int fd, t_status *status, t_options *opts) {
@@ -279,6 +188,10 @@ static void compute_timeout(struct timeval *timeout, t_status *status,
 
     timeout->tv_sec = DEFAULT_TIMEOUT_MAX;
     timeout->tv_usec = 0;
+    if (status->probes_sent == status->probes_received) {
+        timeout->tv_sec = 0;
+        return;
+    }
     for (unsigned int i = GET_IDX_FROM_OPTS(opts, status->current_hop, 0);
          i < status->probes_sent; i++) {
         if (status->probes[i].rep == true &&
@@ -324,20 +237,22 @@ SEND with send_interval
     TIMEOUT = min(timeout || remaining_interval)
 
 */
-void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
-               t_status *status) {
-    fd_set readfds = {0};
+void ping_loop(struct addrinfo *addr, t_options *opts, t_status *status) {
+    fd_set readfds, readfds_dft = {0};
     struct timeval timeout = {.tv_sec = DEFAULT_TIMEOUT_MAX};
     int ret;
+    const int max_fd = ft_max_i(status->tcp_fd, status->icmp_fd);
 
-    send_loop(addr, opts, fd, status);
+    FD_SET(status->icmp_fd, &readfds_dft);
+    if (opts->method == METHOD_TCP)
+        FD_SET(status->tcp_fd, &readfds_dft);
+    send_loop(addr, opts, status);
     while (stop == false) {
         if (status->probes_received > status->probes_sent)
             error(-1, errno, "fatal");
-        FD_ZERO(&readfds);
-        FD_SET(fd, &readfds);
+        readfds = readfds_dft;
         compute_timeout(&timeout, status, opts);
-        ret = select(fd + 1, &readfds, NULL, NULL, &timeout);
+        ret = select(max_fd + 1, &readfds, NULL, NULL, &timeout);
         if (ret < 0) {
             if (errno == EINTR) {
                 break;
@@ -353,10 +268,13 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
                 status->probes[i].rep_data.type = NR_ICMP_TYPES + 1;
                 status->probes_received += 1;
             }
-            send_loop(addr, opts, fd, status);
+            send_loop(addr, opts, status);
 
         } else if (ret > 0) { // If something to read
-            rcv_reply(fd, status, opts);
+            if (FD_ISSET(status->icmp_fd, &readfds))
+                rcv_reply(status->icmp_fd, status, opts);
+            if (FD_ISSET(status->tcp_fd, &readfds))
+                rcv_reply(status->tcp_fd, status, opts);
         }
         if (print_replies(status, opts) == true) {
             break;
@@ -367,26 +285,38 @@ void ping_loop(struct addrinfo *addr, t_options *opts, int fd,
 int traceroute(const char *hostname, t_options *opts) {
     struct addrinfo *addr = NULL;
     t_status status = {.probes = calloc(GET_MAX_IDX(opts), sizeof(t_probe)),
-                       .max_idx = GET_MAX_IDX(opts)};
+                       .max_idx = GET_MAX_IDX(opts),
+                       .current_hop = 1};
     int fd = -1;
 
     if (status.probes == NULL)
         error(-1, errno, "allocating data");
     sigaction(SIGINT, &(struct sigaction){.sa_handler = sigint_handler}, NULL);
-    if ((fd = register_socket(opts)) < 0) {
+    if (fill_addr_info(hostname, &addr) || addr->ai_addr == NULL) {
         free(status.probes);
         return (1);
     }
-    if (fill_addr_info(hostname, &addr) || addr->ai_addr == NULL) {
+    if ((status.icmp_fd = register_icmp_socket(
+             opts, addr, (struct sockaddr *)&status.saddr)) < 0) {
         free(status.probes);
+        freeaddrinfo(addr);
+        return (1);
+    }
+    if (opts->method == METHOD_TCP &&
+        (status.tcp_fd = register_tcp_socket(
+             opts, addr, (struct sockaddr *)&status.saddr)) < 0) {
+        free(status.probes);
+        freeaddrinfo(addr);
         return (1);
     }
     printf("traceroute to %s (%s), %hhu hops max, %lu bytes packets",
            addr->ai_canonname, get_ip_name(addr->ai_addr, true), opts->max_ttl,
            (opts->data_size + sizeof(struct icmphdr) + sizeof(struct iphdr)));
     printf("\n");
-    ping_loop(addr, opts, fd, &status);
+    ping_loop(addr, opts, &status);
     freeaddrinfo(addr);
     free(status.probes);
+    close(status.icmp_fd);
+    close(status.tcp_fd);
     return (0);
 }

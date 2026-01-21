@@ -25,6 +25,8 @@
 
 #define USEC_FROM_FLOAT(f) (((f) - (float)((long)(f))) * 1.E6F)
 
+#define TCP_START_PORT 3749
+
 enum OPTIONS {
     OPT_VERBOSE = 0,   //-v Verbose output. Do not suppress DUP replies when
                        // pinging multicast address
@@ -36,14 +38,17 @@ enum OPTIONS {
     OPT_MAX_HOPS,      // -m (max ttl)
     OPT_SIM_QUERIES,   // -N (default is 16)
     OPT_NUMERIC,       // -n (algo)
-    OPT_SEQ,           // -p (algo)
+    OPT_PORT,          // -p (algo)
     OPT_QUERIES,       // -q (algo)
     OPT_DONT_ROUTE,    // -r (sendto)
     OPT_SRC,           // -s (bind)
-    OPT_TOS,           // -T (set sockopt)
+    OPT_TOS,           // -t (set sockopt)
+    OPT_TCP,           // -T (algo)
     OPT_SEND_WAIT,     // -z
     OPT_NBR,           //
 };
+
+enum METHODS { METHOD_ICMP = 0, METHOD_TCP = 1 };
 
 /// @brief ```t_options``` typedef is already defined as an alias for this
 /// struct in libft
@@ -57,12 +62,14 @@ struct s_options {
     unsigned int sim_queries;
     bool numeric;
     uint16_t start_seq;
+    uint16_t dest_port;
     unsigned int nqueries;
     bool dont_route;
-    struct addrinfo *src;
+    struct sockaddr_in src;
     uint8_t tos;
     float send_wait;
     size_t data_size;
+    enum METHODS method;
 };
 
 typedef struct s_probe_rep {
@@ -75,6 +82,7 @@ typedef struct s_probe_req {
     uint16_t seq;
     uint8_t ttl;
     struct timeval send_stamp;
+    int tcp_fd;
     bool rep;
     t_probe_rep rep_data;
 } t_probe;
@@ -85,7 +93,18 @@ typedef struct s_probes_status {
     unsigned int probes_received; // nbr of probes received
     unsigned int current_hop;     // current hop
     unsigned int max_idx;
+    struct sockaddr_in saddr;
+    int tcp_fd;
+    int icmp_fd;
 } t_status;
+
+struct pseudo_iphdr {
+    uint32_t saddr;
+    uint32_t daddr;
+    uint8_t reserved;
+    uint8_t protocol;
+    uint16_t tcp_len;
+};
 
 #define ICMP_HDR_SIZE 28
 

@@ -1,11 +1,13 @@
+#include <arpa/inet.h>
 #include <ft_tracetaroute.h>
+#include <netdb.h>
+#include <netinet/ip.h>
 
 static int register_help(t_options *opt, char *);
 static int register_identifier(t_options *opt, char *);
 static int register_numeric(t_options *opt, char *);
 static int register_tos(t_options *opt, char *);
 static int register_ignore_routing(t_options *opt, char *);
-
 static int register_dont_fragment(t_options *opt, char *);
 static int register_first_ttl(t_options *opt, char *);
 static int register_interface(t_options *opt, char *);
@@ -14,6 +16,7 @@ static int register_sim_queries(t_options *opt, char *);
 static int register_start_seq(t_options *opt, char *);
 static int register_nqueries(t_options *opt, char *);
 static int register_src(t_options *opt, char *);
+static int register_tcp(t_options *opt, char *);
 static int register_send_wait(t_options *opt, char *);
 
 int fill_addr_info(const char *hostname, struct addrinfo **rslt);
@@ -52,10 +55,10 @@ t_opt_flag options_list[OPT_NBR] = {
                                  .handler = &register_numeric,
                                  .short_id = 'n',
                                  .long_id = "numeric"},
-    [OPT_SEQ] = (t_opt_flag){.arg = ARG_REQUIRED,
-                             .handler = &register_start_seq,
-                             .short_id = 'p',
-                             .long_id = "port"},
+    [OPT_PORT] = (t_opt_flag){.arg = ARG_REQUIRED,
+                              .handler = &register_start_seq,
+                              .short_id = 'p',
+                              .long_id = "port"},
     [OPT_QUERIES] = (t_opt_flag){.arg = ARG_REQUIRED,
                                  .handler = &register_nqueries,
                                  .short_id = 'q',
@@ -70,8 +73,12 @@ t_opt_flag options_list[OPT_NBR] = {
                              .long_id = "source"},
     [OPT_TOS] = (t_opt_flag){.arg = ARG_REQUIRED,
                              .handler = &register_tos,
-                             .short_id = 'T',
+                             .short_id = 't',
                              .long_id = "tos"},
+    [OPT_TCP] = (t_opt_flag){.arg = ARG_NONE,
+                             .handler = &register_tcp,
+                             .short_id = 'T',
+                             .long_id = "tcp"},
     [OPT_SEND_WAIT] = (t_opt_flag){.arg = ARG_REQUIRED,
                                    .handler = &register_send_wait,
                                    .short_id = 'z',
@@ -125,8 +132,11 @@ static int register_interface(t_options *opt, char *arg) {
     return (0);
 }
 static int register_src(t_options *opt, char *arg) {
-    if (fill_addr_info(arg, &opt->src))
+    struct addrinfo *addrinfo;
+    if (fill_addr_info(arg, &addrinfo))
         return (2);
+    opt->src = *(struct sockaddr_in *)addrinfo->ai_addr;
+    freeaddrinfo(addrinfo);
     return (0);
 }
 static int register_sim_queries(t_options *opt, char *arg) {
@@ -184,7 +194,7 @@ static int register_start_seq(t_options *opt, char *arg) {
     int ret = 0;
 
     ret = ft_strtoul_base(arg, &rslt, NULL, "0123456789");
-    if (rslt > UINT8_MAX)
+    if (rslt > UINT16_MAX)
         ret = 1;
     if (ret != 0)
         ft_options_err_invalid_argument("port", arg, NULL);
@@ -228,11 +238,23 @@ static int register_nqueries(t_options *opt, char *arg) {
     }
     return (2);
 }
+static int register_tcp(t_options *opt, char *arg) {
+    (void)arg;
+    opt->method = METHOD_TCP;
+    return (0);
+}
 
 int check_options(t_options *options) {
     if (options->first_ttl > options->max_ttl) {
         ft_options_err_incompatible_options("first", "max-hops");
         return (1);
+    }
+    if (options->method == METHOD_TCP) {
+        if (options->start_seq != 1)
+            options->dest_port = options->start_seq;
+        options->start_seq =
+            10000 + (((uint16_t)rand()) %
+                     (UINT16_MAX - 10000)); // Random port between [10000-65535]
     }
     return (0);
 }
